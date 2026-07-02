@@ -214,21 +214,17 @@ let commands = {
 
 
     get(command) {
-        let hex = this[command];
-
-        return new Uint8Array(
-            hex.match(/[\da-f]{2}/gi).map(function (h) {
-                return parseInt(h, 16);
-            })
-        );
-
+        return this.convert(this[command]);
     },
     convert(string) {
-        return new Uint8Array(
-            string.match(/[\da-f]{2}/gi).map(function (h) {
-                return parseInt(h, 16);
-            })
-        );
+        // Robustness: handle potential prefixes or spaces, while maintaining performance
+        const cleanString = string.replace(/[^0-9a-fA-F]/g, '');
+        const size = cleanString.length / 2;
+        const result = new Uint8Array(size);
+        for (let i = 0; i < size; i++) {
+            result[i] = parseInt(cleanString.slice(i * 2, i * 2 + 2), 16);
+        }
+        return result;
     }
 
 }
