@@ -1,6 +1,6 @@
 const { desktopCapturer } = require('electron')
-const sharp = require('sharp')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
 class Capture {
     constructor(screenId) {
         this.screenshot = null
@@ -20,17 +20,20 @@ class Capture {
             top: [1, 2, 3, 4].reverse(),
             bottom: [9, 10, 11],
         }
-        //time delay to calculate segment colors
+        // PERFORMANCE: Use a persistent canvas with willReadFrequently for faster pixel access
+        this.canvas = document.createElement('canvas')
+        this.context = this.canvas.getContext('2d', { willReadFrequently: true })
     }
+
     async refresh() {
-        // return
         while (this.stream) {
             let start = Date.now()
-            await this.getSegmentColors()
+            this.getSegmentColors()
             this.segmentDuration = Date.now() - start
             await sleep(100)
         }
     }
+
     stopStream() {
         console.log(`stopped stream`)
         if (this.stream) {
@@ -40,6 +43,7 @@ class Capture {
             this.stream = null
         }
     }
+
     async startVideoStream() {
         if (this.stream != null) return
         this.stream = await navigator.mediaDevices.getUserMedia({
@@ -48,10 +52,7 @@ class Capture {
                 mandatory: {
                     chromeMediaSource: 'desktop',
                     chromeMediaSourceId: this.screenId,
-                    // minWidth: 1280,
-                    maxWidth: 100,
-                    // minHeight: 720,
-                    // maxHeight: 1280
+                    maxWidth: 100, // Keep capture resolution low for performance
                 }
             }
         })
@@ -60,112 +61,153 @@ class Capture {
         this.videoElement.onloadedmetadata = (e) => {
             this.videoElement.play()
             this.refresh()
-            this.videoFrame = Buffer.from(this.getVideoFrame().split("base64,")[1], "base64")
+        }
+    }
+
+    // PERFORMANCE: Avoid redundant canvas creation and expensive toDataURL
+    updateVideoFrame() {
+        if (!this.videoElement || this.videoElement.readyState < 2) return false
+
+        const { videoWidth, videoHeight } = this.videoElement
+        if (videoWidth === 0 || videoHeight === 0) return false
+
+        // Only resize canvas if dimensions changed
+        if (this.canvas.width !== videoWidth || this.canvas.height !== videoHeight) {
+            this.canvas.width = videoWidth
+            this.canvas.height = videoHeight
         }
 
+        this.context.drawImage(this.videoElement, 0, 0)
+        return true
     }
-    getVideoFrame() {
 
-        var canvas = document.createElement("canvas");
-        canvas.width = this.videoElement.videoWidth;
-        canvas.height = this.videoElement.videoHeight;
-        var canvasContext = canvas.getContext("2d");
-        canvasContext.drawImage(this.videoElement, 0, 0);
-        window.canvas = canvas
-        return canvas.toDataURL('image/png');
+    getSegmentColors() {
+        if (!this.updateVideoFrame()) return this.segData
 
-    }
-    async getSegmentColors() {
-        // var image = sharp(this.screenPng)
-        this.videoFrame = Buffer.from(this.getVideoFrame().split("base64,")[1], "base64")
-        let width = this.videoElement.videoWidth
-        let height = this.videoElement.videoHeight
+        let width = this.canvas.width
+        let height = this.canvas.height
 
-        let promises = [
-            this.getSegmentLeft(this.segments.left, width, height),
-            this.getSegmentRight(this.segments.right, width, height),
-            this.getSegmentTop(this.segments.top, width, height),
-            this.getSegmentBottom(this.segments.bottom, width, height)
-        ]
-        this.createColorBox()
-        await Promise.all(promises)
+        this.getSegmentLeft(this.segments.left, width, height)
+        this.getSegmentRight(this.segments.right, width, height)
+        this.getSegmentTop(this.segments.top, width, height)
+        this.getSegmentBottom(this.segments.bottom, width, height)
 
+        this.updateColorBox()
         return this.segData
-
-
-
     }
-    async getSegmentLeft(segments, width, height) {
+
+    getSegmentLeft(segments, width, height) {
         let cropHeight = Math.floor(height / segments.length)
         let cropWidth = Math.floor(0.3 * width)
 
-        await Promise.all(segments.map(async (segment, index) => {
-            this.segData[segment] = await this.getCropColors(0, index * cropHeight, cropWidth, cropHeight)
-        }))
+        segments.forEach((segment, index) => {
+            this.segData[segment] = this.getAverageColor(0, index * cropHeight, cropWidth, cropHeight)
+        })
     }
-    async getSegmentRight(segments, width, height) {
+
+    getSegmentRight(segments, width, height) {
         let cropHeight = Math.floor(height / segments.length)
         let cropWidth = Math.floor(0.3 * width)
 
-        await Promise.all(segments.map(async (segment, index) => {
-            this.segData[segment] = await this.getCropColors(width - cropWidth, index * cropHeight, cropWidth, cropHeight)
-        }))
+        segments.forEach((segment, index) => {
+            this.segData[segment] = this.getAverageColor(width - cropWidth, index * cropHeight, cropWidth, cropHeight)
+        })
     }
-    async getSegmentTop(segments, width, height) {
-        let start = Date.now()
+
+    getSegmentTop(segments, width, height) {
         let cropHeight = Math.floor(height * .3)
         let cropWidth = Math.floor(width / segments.length)
 
-        await Promise.all(segments.map(async (segment, index) => {
-            this.segData[segment] = await this.getCropColors(index * cropWidth, 0, cropWidth, cropHeight)
-        }))
-        this.singleSegmentDuration = Date.now() - start
+        segments.forEach((segment, index) => {
+            this.segData[segment] = this.getAverageColor(index * cropWidth, 0, cropWidth, cropHeight)
+        })
     }
-    async getSegmentBottom(segments, width, height) {
+
+    getSegmentBottom(segments, width, height) {
         let cropHeight = Math.floor(height * .3)
         let cropWidth = Math.floor(width / segments.length)
 
-        await Promise.all(segments.map(async (segment, index) => {
-            this.segData[segment] = await this.getCropColors(index * cropWidth, height - cropHeight, cropWidth, cropHeight)
-        }))
+        segments.forEach((segment, index) => {
+            this.segData[segment] = this.getAverageColor(index * cropWidth, height - cropHeight, cropWidth, cropHeight)
+        })
     }
-    async getCropColors(left, top, width, height) {
-        const { dominant } = await sharp(this.videoFrame).extract({ left, top, width, height }).stats();
-        const { r, g, b } = dominant
-        return this.rgbToHex(r, g, b)
-    }
-    async crop(left, top, width, height) {
-        await this.capture()
-        console.log('cropped')
-        let croppedImage = await sharp(this.screenPng).extract({ left, top, width, height })
-        const croppedImageBuffer = await croppedImage.toBuffer();
-        document.getElementById('cropped-image').src = `data:image/png;base64,${croppedImageBuffer.toString('base64')}`
-        return croppedImage
 
+    // PERFORMANCE: Synchronous pixel averaging is much faster than sharp stats() for small regions
+    getAverageColor(left, top, width, height) {
+        if (width <= 0 || height <= 0) return "#000000"
+
+        const imageData = this.context.getImageData(left, top, width, height).data
+        let r = 0, g = 0, b = 0
+        const count = imageData.length / 4
+
+        for (let i = 0; i < imageData.length; i += 4) {
+            r += imageData[i]
+            g += imageData[i + 1]
+            b += imageData[i + 2]
+        }
+
+        return this.rgbToHex(
+            Math.round(r / count),
+            Math.round(g / count),
+            Math.round(b / count)
+        )
     }
-    createColorBox() {
+
+    // PERFORMANCE: Reuse DOM elements instead of clearing innerHTML
+    updateColorBox() {
         let colorViewer = document.getElementById('color-viewer')
-        colorViewer.innerHTML = ""
+        if (!colorViewer) return
+
+        let boxes = colorViewer.getElementsByClassName('color-box')
+        let segmentIndex = 0
+
         for (let segment in this.segData) {
             let color = this.segData[segment]
-            const box = document.createElement("div");
-            box.classList.add('color-box');
+            let box = boxes[segmentIndex]
+
+            if (!box) {
+                box = document.createElement("div")
+                box.classList.add('color-box')
+                colorViewer.appendChild(box)
+            }
+
             box.style.backgroundColor = color
-            colorViewer.appendChild(box);
+            segmentIndex++
+        }
+
+        // Remove extra boxes if segments decreased
+        while (boxes.length > segmentIndex) {
+            colorViewer.removeChild(boxes[boxes.length - 1])
         }
     }
+
     capture() {
         desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1920, height: 1080 } })
             .then(sources => {
-                window.sources = sources
                 for (const source of sources) {
                     this.screenshot = source.thumbnail.toDataURL()
-                    this.screenSource = source
                     this.screenPng = source.thumbnail.toPNG()
-                    document.getElementById('screenshot-image').src = this.screenshot // The image to display the screenshot
-
+                    const img = document.getElementById('screenshot-image')
+                    if (img) img.src = this.screenshot
                 }
             })
+    }
+
+    crop(left, top, width, height) {
+        if (!this.updateVideoFrame()) return null
+
+        // Use temporary canvas for crop
+        const tempCanvas = document.createElement('canvas')
+        tempCanvas.width = width
+        tempCanvas.height = height
+        const tempCtx = tempCanvas.getContext('2d')
+        tempCtx.drawImage(this.canvas, left, top, width, height, 0, 0, width, height)
+
+        const dataUrl = tempCanvas.toDataURL('image/png')
+        const img = document.getElementById('cropped-image')
+        if (img) img.src = dataUrl
+
+        return dataUrl
     }
 
     componentToHex(c) {
