@@ -1,5 +1,3 @@
-const { desktopCapturer } = require('electron')
-const sharp = require('sharp')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 class Capture {
     constructor(screenId) {
@@ -8,6 +6,8 @@ class Capture {
         this.stream = null
         this.screenId = screenId
         this.videoElement = null
+        this.canvas = document.createElement('canvas')
+        this.context = this.canvas.getContext('2d', { willReadFrequently: true })
         this.videoFrame = null
         this.segData = {}
         this.startVideoStream()
@@ -60,24 +60,21 @@ class Capture {
         this.videoElement.onloadedmetadata = (e) => {
             this.videoElement.play()
             this.refresh()
-            this.videoFrame = Buffer.from(this.getVideoFrame().split("base64,")[1], "base64")
+            this.updateVideoFrame()
         }
 
     }
-    getVideoFrame() {
-
-        var canvas = document.createElement("canvas");
-        canvas.width = this.videoElement.videoWidth;
-        canvas.height = this.videoElement.videoHeight;
-        var canvasContext = canvas.getContext("2d");
-        canvasContext.drawImage(this.videoElement, 0, 0);
-        window.canvas = canvas
-        return canvas.toDataURL('image/png');
-
+    updateVideoFrame() {
+        // Bolt: Reuse persistent canvas to avoid re-allocations
+        if (this.canvas.width !== this.videoElement.videoWidth || this.canvas.height !== this.videoElement.videoHeight) {
+            this.canvas.width = this.videoElement.videoWidth;
+            this.canvas.height = this.videoElement.videoHeight;
+        }
+        this.context.drawImage(this.videoElement, 0, 0);
     }
     async getSegmentColors() {
-        // var image = sharp(this.screenPng)
-        this.videoFrame = Buffer.from(this.getVideoFrame().split("base64,")[1], "base64")
+        // Bolt: Eliminated toDataURL and Buffer.from for real-time sync
+        this.updateVideoFrame()
         let width = this.videoElement.videoWidth
         let height = this.videoElement.videoHeight
 
@@ -87,8 +84,8 @@ class Capture {
             this.getSegmentTop(this.segments.top, width, height),
             this.getSegmentBottom(this.segments.bottom, width, height)
         ]
-        this.createColorBox()
         await Promise.all(promises)
+        this.updateColorBox()
 
         return this.segData
 
@@ -129,43 +126,73 @@ class Capture {
             this.segData[segment] = await this.getCropColors(index * cropWidth, height - cropHeight, cropWidth, cropHeight)
         }))
     }
+    getAverageColor(left, top, width, height) {
+        const data = this.context.getImageData(left, top, width, height).data;
+        let r = 0, g = 0, b = 0;
+        const count = data.length / 4;
+
+        for (let i = 0; i < data.length; i += 4) {
+            r += data[i];
+            g += data[i + 1];
+            b += data[i + 2];
+        }
+
+        return this.rgbToHex(
+            Math.round(r / count),
+            Math.round(g / count),
+            Math.round(b / count)
+        );
+    }
     async getCropColors(left, top, width, height) {
-        const { dominant } = await sharp(this.videoFrame).extract({ left, top, width, height }).stats();
-        const { r, g, b } = dominant
-        return this.rgbToHex(r, g, b)
+        // Bolt: Optimized using synchronous Canvas API instead of sharp
+        return this.getAverageColor(left, top, width, height);
     }
     async crop(left, top, width, height) {
-        await this.capture()
-        console.log('cropped')
-        let croppedImage = await sharp(this.screenPng).extract({ left, top, width, height })
-        const croppedImageBuffer = await croppedImage.toBuffer();
-        document.getElementById('cropped-image').src = `data:image/png;base64,${croppedImageBuffer.toString('base64')}`
-        return croppedImage
+        // Bolt: Refactored to use Canvas API instead of sharp for better performance in the renderer
+        const tempCanvas = document.createElement('canvas');
+        tempCanvas.width = width;
+        tempCanvas.height = height;
+        const tempCtx = tempCanvas.getContext('2d');
 
+        // Use the current frame from the persistent canvas
+        tempCtx.drawImage(this.canvas, left, top, width, height, 0, 0, width, height);
+
+        const dataUrl = tempCanvas.toDataURL('image/png');
+        document.getElementById('cropped-image').src = dataUrl;
+        return dataUrl;
     }
-    createColorBox() {
+    updateColorBox() {
+        // Bolt: Reuse DOM elements instead of clearing innerHTML
         let colorViewer = document.getElementById('color-viewer')
-        colorViewer.innerHTML = ""
-        for (let segment in this.segData) {
+        if (!colorViewer) return
+
+        let boxes = colorViewer.querySelectorAll('.color-box')
+        let segmentIds = Object.keys(this.segData)
+
+        segmentIds.forEach((segment, index) => {
             let color = this.segData[segment]
-            const box = document.createElement("div");
-            box.classList.add('color-box');
+            let box = boxes[index]
+
+            if (!box) {
+                box = document.createElement("div");
+                box.classList.add('color-box');
+                colorViewer.appendChild(box);
+            }
             box.style.backgroundColor = color
-            colorViewer.appendChild(box);
+        })
+
+        // Remove extra boxes if segment count decreased
+        for (let i = segmentIds.length; i < boxes.length; i++) {
+            colorViewer.removeChild(boxes[i])
         }
     }
     capture() {
-        desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1920, height: 1080 } })
-            .then(sources => {
-                window.sources = sources
-                for (const source of sources) {
-                    this.screenshot = source.thumbnail.toDataURL()
-                    this.screenSource = source
-                    this.screenPng = source.thumbnail.toPNG()
-                    document.getElementById('screenshot-image').src = this.screenshot // The image to display the screenshot
-
-                }
-            })
+        // Bolt: Capture the current video frame using the persistent canvas
+        this.updateVideoFrame();
+        this.screenshot = this.canvas.toDataURL('image/png');
+        const img = document.getElementById('screenshot-image');
+        if (img) img.src = this.screenshot;
+        return this.screenshot;
     }
 
     componentToHex(c) {
