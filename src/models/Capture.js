@@ -96,57 +96,57 @@ class Capture {
         return true;
     }
 
-    async getSegmentColors() {
+    // Bolt Optimization: Perform segment calculations synchronously in direct loops to eliminate
+    // overhead of creating ~20 Promise objects and microtask queue scheduling every frame (100ms interval).
+    getSegmentColors() {
         if (!this.updateCanvas()) return this.segData;
 
         let width = this.videoElement.videoWidth
         let height = this.videoElement.videoHeight
 
-        let promises = [
-            this.getSegmentLeft(this.segments.left, width, height),
-            this.getSegmentRight(this.segments.right, width, height),
-            this.getSegmentTop(this.segments.top, width, height),
-            this.getSegmentBottom(this.segments.bottom, width, height)
-        ]
-        await Promise.all(promises)
+        this.getSegmentLeft(this.segments.left, width, height)
+        this.getSegmentRight(this.segments.right, width, height)
+        this.getSegmentTop(this.segments.top, width, height)
+        this.getSegmentBottom(this.segments.bottom, width, height)
+
         this.createColorBox()
 
         return this.segData
     }
 
-    async getSegmentLeft(segments, width, height) {
+    getSegmentLeft(segments, width, height) {
         let cropHeight = Math.floor(height / segments.length)
         let cropWidth = Math.floor(0.3 * width)
 
-        await Promise.all(segments.map(async (segment, index) => {
-            this.segData[segment] = this.getCropColors(0, index * cropHeight, cropWidth, cropHeight)
-        }))
+        for (let index = 0; index < segments.length; index++) {
+            this.segData[segments[index]] = this.getCropColors(0, index * cropHeight, cropWidth, cropHeight)
+        }
     }
-    async getSegmentRight(segments, width, height) {
+    getSegmentRight(segments, width, height) {
         let cropHeight = Math.floor(height / segments.length)
         let cropWidth = Math.floor(0.3 * width)
 
-        await Promise.all(segments.map(async (segment, index) => {
-            this.segData[segment] = this.getCropColors(width - cropWidth, index * cropHeight, cropWidth, cropHeight)
-        }))
+        for (let index = 0; index < segments.length; index++) {
+            this.segData[segments[index]] = this.getCropColors(width - cropWidth, index * cropHeight, cropWidth, cropHeight)
+        }
     }
-    async getSegmentTop(segments, width, height) {
+    getSegmentTop(segments, width, height) {
         let start = Date.now()
         let cropHeight = Math.floor(height * .3)
         let cropWidth = Math.floor(width / segments.length)
 
-        await Promise.all(segments.map(async (segment, index) => {
-            this.segData[segment] = this.getCropColors(index * cropWidth, 0, cropWidth, cropHeight)
-        }))
+        for (let index = 0; index < segments.length; index++) {
+            this.segData[segments[index]] = this.getCropColors(index * cropWidth, 0, cropWidth, cropHeight)
+        }
         this.singleSegmentDuration = Date.now() - start
     }
-    async getSegmentBottom(segments, width, height) {
+    getSegmentBottom(segments, width, height) {
         let cropHeight = Math.floor(height * .3)
         let cropWidth = Math.floor(width / segments.length)
 
-        await Promise.all(segments.map(async (segment, index) => {
-            this.segData[segment] = this.getCropColors(index * cropWidth, height - cropHeight, cropWidth, cropHeight)
-        }))
+        for (let index = 0; index < segments.length; index++) {
+            this.segData[segments[index]] = this.getCropColors(index * cropWidth, height - cropHeight, cropWidth, cropHeight)
+        }
     }
     getCropColors(left, top, width, height) {
         if (!this.ctx || width <= 0 || height <= 0) return "#000000";
@@ -165,16 +165,27 @@ class Capture {
         const b = Math.round(bSum / count);
         return this.rgbToHex(r, g, b);
     }
+    // Bolt Optimization: Reuse existing DOM nodes instead of clearing innerHTML and
+    // re-creating elements on every 100ms frame tick to prevent DOM thrashing and allocations.
     createColorBox() {
         let colorViewer = document.getElementById('color-viewer')
         if (!colorViewer) return;
-        colorViewer.innerHTML = ""
-        for (let segment in this.segData) {
-            let color = this.segData[segment]
-            const box = document.createElement("div");
-            box.classList.add('color-box');
-            box.style.backgroundColor = color
-            colorViewer.appendChild(box);
+        let segments = Object.keys(this.segData)
+        let boxes = colorViewer.children
+
+        if (boxes.length !== segments.length) {
+            colorViewer.innerHTML = ""
+            for (let i = 0; i < segments.length; i++) {
+                let color = this.segData[segments[i]]
+                const box = document.createElement("div");
+                box.classList.add('color-box');
+                box.style.backgroundColor = color
+                colorViewer.appendChild(box);
+            }
+        } else {
+            for (let i = 0; i < segments.length; i++) {
+                boxes[i].style.backgroundColor = this.segData[segments[i]]
+            }
         }
     }
 
