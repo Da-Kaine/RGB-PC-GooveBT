@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#6610f2">
+  <meta name="description" content="Low-level WebAssembly Progressive Web App for Govee LED Strips">
+  <title>RGB-PC WebAssembly PWA</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <header class="app-header">
+      <h1 class="rainbow-title">RGB-PC <span class="badge-wasm">WASM PWA</span></h1>
+      <p class="subtitle">WebAssembly-Powered Web Bluetooth & Screen Sync Controller</p>
+      <button id="pwaInstallBtn" class="btn btn-outline" style="display: none;" aria-label="Install Progressive Web App">
+        📲 Install App
+      </button>
+    </header>
+
+    <main class="app-main">
+      <!-- Device Connection Panel -->
+      <section class="card device-card" aria-labelledby="heading-device">
+        <h2 id="heading-device" class="card-title">Bluetooth Connection</h2>
+        <div class="device-status-row">
+          <span id="connectionStatus" class="status-badge status-disconnected">Disconnected</span>
+          <span id="deviceName" class="device-name-text">No Device Selected</span>
+        </div>
+        <div class="button-group">
+          <button id="scanBtn" class="btn btn-primary" aria-label="Scan for Web Bluetooth Govee Devices">
+            🔍 Scan for Govee Strip
+          </button>
+          <button id="disconnectBtn" class="btn btn-danger" disabled aria-label="Disconnect current Bluetooth device">
+            Disconnect
+          </button>
+        </div>
+      </section>
+
+      <!-- Main Controls Panel -->
+      <section class="card controls-card" aria-labelledby="heading-controls">
+        <h2 id="heading-controls" class="card-title">Light Controls</h2>
+
+        <!-- Power & Brightness -->
+        <div class="control-row">
+          <div class="power-group">
+            <span class="label-text">Power State:</span>
+            <button id="powerBtn" class="btn btn-toggle" disabled aria-label="Toggle LED Strip Power">
+              OFF
+            </button>
+          </div>
+
+          <div class="slider-group">
+            <label for="brightnessRange" class="label-text">
+              Brightness: <span id="brightnessVal">100%</span>
+            </label>
+            <input type="range" id="brightnessRange" min="0" max="100" value="100" disabled aria-label="Adjust Light Brightness">
+          </div>
+        </div>
+
+        <!-- Color Selection -->
+        <div class="control-group">
+          <label for="colorPicker" class="label-text">Solid Color Selection:</label>
+          <div class="color-picker-row">
+            <input type="color" id="colorPicker" value="#ff0000" disabled aria-label="Select Color">
+            <input type="text" id="colorHexText" value="#FF0000" readonly class="hex-text-input" aria-label="Hex Color Value">
+            <button id="applyColorBtn" class="btn btn-secondary" disabled aria-label="Apply Selected Color">Apply Color</button>
+          </div>
+
+          <!-- Color Swatches -->
+          <div class="color-swatches" id="swatchesContainer">
+            <button class="swatch" style="background-color: #ff0000;" data-color="#ff0000" aria-label="Preset Red"></button>
+            <button class="swatch" style="background-color: #00ff00;" data-color="#00ff00" aria-label="Preset Green"></button>
+            <button class="swatch" style="background-color: #0000ff;" data-color="#0000ff" aria-label="Preset Blue"></button>
+            <button class="swatch" style="background-color: #ffff00;" data-color="#ffff00" aria-label="Preset Yellow"></button>
+            <button class="swatch" style="background-color: #00ffff;" data-color="#00ffff" aria-label="Preset Cyan"></button>
+            <button class="swatch" style="background-color: #ff00ff;" data-color="#ff00ff" aria-label="Preset Magenta"></button>
+            <button class="swatch" style="background-color: #ffffff;" data-color="#ffffff" aria-label="Preset White"></button>
+          </div>
+        </div>
+
+        <!-- Preset Scenes -->
+        <div class="control-group">
+          <label class="label-text">Scene Modes:</label>
+          <div class="grid-presets">
+            <button class="btn btn-preset" data-scene="sunrise" disabled>🌅 Sunrise</button>
+            <button class="btn btn-preset" data-scene="sunset" disabled>🌇 Sunset</button>
+            <button class="btn btn-preset" data-scene="movie" disabled>🎬 Movie</button>
+            <button class="btn btn-preset" data-scene="dating" disabled>🍷 Dating</button>
+            <button class="btn btn-preset" data-scene="romantic" disabled>💖 Romantic</button>
+            <button class="btn btn-preset" data-scene="candlelight" disabled>🕯️ Candlelight</button>
+            <button class="btn btn-preset" data-scene="snowflake" disabled>❄️ Snowflake</button>
+            <button class="btn btn-preset" data-scene="rainbow" disabled>🌈 Rainbow</button>
+          </div>
+        </div>
+
+        <!-- Music Modes -->
+        <div class="control-group">
+          <label class="label-text">Music Modes:</label>
+          <div class="grid-presets">
+            <button class="btn btn-preset" data-music="energetic" disabled>⚡ Energetic</button>
+            <button class="btn btn-preset" data-music="spectrum" disabled>📊 Spectrum</button>
+            <button class="btn btn-preset" data-music="rythm" disabled>🎵 Rhythm</button>
+            <button class="btn btn-preset" data-music="separation" disabled>🎶 Separation</button>
+            <button class="btn btn-preset" data-music="rolling" disabled>🌀 Rolling</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen Sync Panel -->
+      <section class="card sync-card" aria-labelledby="heading-sync">
+        <h2 id="heading-sync" class="card-title">WASM Real-Time Screen Sync</h2>
+        <p class="card-description">
+          Uses WebAssembly in linear memory for ultra-fast frame color averaging across strip segments.
+        </p>
+
+        <div class="sync-actions">
+          <button id="toggleSyncBtn" class="btn btn-accent" disabled aria-label="Start Screen Capture Color Sync">
+            ▶ Start Display Sync
+          </button>
+          <span id="syncLatency" class="sync-latency-badge">Latency: -- ms</span>
+        </div>
+
+        <!-- Segment Color Preview Grid -->
+        <div class="sync-preview-container">
+          <label class="label-text">Live Segment Color Output:</label>
+          <div id="colorViewer" class="color-viewer-grid">
+            <!-- Dynamic segment boxes generated here -->
+          </div>
+        </div>
+
+        <video id="hiddenVideo" autoplay playsinline muted style="display: none;"></video>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <p>RGB-PC Low-Level WASM Progressive Web App &copy; 2026</p>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
