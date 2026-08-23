@@ -148,7 +148,7 @@
 
 <script>
 import Capture from "../models/Capture";
-import { desktopCapturer } from "electron";
+
 export default {
   props: {
     strip: {
@@ -215,10 +215,21 @@ export default {
       }
     },
     async getScreens() {
-      this.screens = await desktopCapturer.getSources({
-        types: ["screen"],
-        thumbnailSize: { width: 150, height: 150 },
-      });
+      const isElectron = typeof window !== "undefined" && window.process && window.process.type;
+      if (isElectron) {
+        try {
+          const { desktopCapturer } = window.require("electron");
+          this.screens = await desktopCapturer.getSources({
+            types: ["screen"],
+            thumbnailSize: { width: 150, height: 150 },
+          });
+        } catch (e) {
+          console.error("Failed to get electron desktop sources", e);
+        }
+      } else {
+        this.screens = [{ id: "web", name: "Browser Screen Capture" }];
+        this.screenId = "web";
+      }
     },
   },
   mounted() {
