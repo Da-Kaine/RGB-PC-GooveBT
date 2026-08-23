@@ -1,5 +1,3 @@
-const { desktopCapturer } = require('electron')
-const sharp = require('sharp')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 class Capture {
     constructor(screenId) {
@@ -8,7 +6,8 @@ class Capture {
         this.stream = null
         this.screenId = screenId
         this.videoElement = null
-        this.videoFrame = null
+        this.canvas = null
+        this.ctx = null
         this.segData = {}
         this.startVideoStream()
         this.segmentDuration = 0
@@ -23,7 +22,6 @@ class Capture {
         //time delay to calculate segment colors
     }
     async refresh() {
-        // return
         while (this.stream) {
             let start = Date.now()
             await this.getSegmentColors()
@@ -42,42 +40,65 @@ class Capture {
     }
     async startVideoStream() {
         if (this.stream != null) return
-        this.stream = await navigator.mediaDevices.getUserMedia({
-            audio: false,
-            video: {
-                mandatory: {
-                    chromeMediaSource: 'desktop',
-                    chromeMediaSourceId: this.screenId,
-                    // minWidth: 1280,
-                    maxWidth: 100,
-                    // minHeight: 720,
-                    // maxHeight: 1280
-                }
+        try {
+            if (this.screenId && this.screenId !== "web") {
+                // Electron desktopCapturer stream
+                this.stream = await navigator.mediaDevices.getUserMedia({
+                    audio: false,
+                    video: {
+                        mandatory: {
+                            chromeMediaSource: 'desktop',
+                            chromeMediaSourceId: this.screenId,
+                            maxWidth: 100,
+                        }
+                    }
+                })
+            } else if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+                // Standard Web API for screen / window capture
+                this.stream = await navigator.mediaDevices.getDisplayMedia({
+                    video: { width: { max: 100 } },
+                    audio: false
+                })
+            } else if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                this.stream = await navigator.mediaDevices.getUserMedia({
+                    audio: false,
+                    video: true
+                })
             }
-        })
-        this.videoElement = document.querySelector('video')
-        this.videoElement.srcObject = this.stream
-        this.videoElement.onloadedmetadata = (e) => {
-            this.videoElement.play()
-            this.refresh()
-            this.videoFrame = Buffer.from(this.getVideoFrame().split("base64,")[1], "base64")
+        } catch (e) {
+            console.error("Failed to start video stream", e)
+            return
         }
 
-    }
-    getVideoFrame() {
+        if (!this.stream) return
 
-        var canvas = document.createElement("canvas");
-        canvas.width = this.videoElement.videoWidth;
-        canvas.height = this.videoElement.videoHeight;
-        var canvasContext = canvas.getContext("2d");
-        canvasContext.drawImage(this.videoElement, 0, 0);
-        window.canvas = canvas
-        return canvas.toDataURL('image/png');
-
+        this.videoElement = document.querySelector('video')
+        if (this.videoElement) {
+            this.videoElement.srcObject = this.stream
+            this.videoElement.onloadedmetadata = () => {
+                this.videoElement.play()
+                this.refresh()
+            }
+        }
     }
+
+    updateCanvas() {
+        if (!this.videoElement || !this.videoElement.videoWidth) return false;
+        if (!this.canvas) {
+            this.canvas = document.createElement("canvas");
+            this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
+        }
+        if (this.canvas.width !== this.videoElement.videoWidth || this.canvas.height !== this.videoElement.videoHeight) {
+            this.canvas.width = this.videoElement.videoWidth;
+            this.canvas.height = this.videoElement.videoHeight;
+        }
+        this.ctx.drawImage(this.videoElement, 0, 0);
+        return true;
+    }
+
     async getSegmentColors() {
-        // var image = sharp(this.screenPng)
-        this.videoFrame = Buffer.from(this.getVideoFrame().split("base64,")[1], "base64")
+        if (!this.updateCanvas()) return this.segData;
+
         let width = this.videoElement.videoWidth
         let height = this.videoElement.videoHeight
 
@@ -87,20 +108,18 @@ class Capture {
             this.getSegmentTop(this.segments.top, width, height),
             this.getSegmentBottom(this.segments.bottom, width, height)
         ]
-        this.createColorBox()
         await Promise.all(promises)
+        this.createColorBox()
 
         return this.segData
-
-
-
     }
+
     async getSegmentLeft(segments, width, height) {
         let cropHeight = Math.floor(height / segments.length)
         let cropWidth = Math.floor(0.3 * width)
 
         await Promise.all(segments.map(async (segment, index) => {
-            this.segData[segment] = await this.getCropColors(0, index * cropHeight, cropWidth, cropHeight)
+            this.segData[segment] = this.getCropColors(0, index * cropHeight, cropWidth, cropHeight)
         }))
     }
     async getSegmentRight(segments, width, height) {
@@ -108,7 +127,7 @@ class Capture {
         let cropWidth = Math.floor(0.3 * width)
 
         await Promise.all(segments.map(async (segment, index) => {
-            this.segData[segment] = await this.getCropColors(width - cropWidth, index * cropHeight, cropWidth, cropHeight)
+            this.segData[segment] = this.getCropColors(width - cropWidth, index * cropHeight, cropWidth, cropHeight)
         }))
     }
     async getSegmentTop(segments, width, height) {
@@ -117,7 +136,7 @@ class Capture {
         let cropWidth = Math.floor(width / segments.length)
 
         await Promise.all(segments.map(async (segment, index) => {
-            this.segData[segment] = await this.getCropColors(index * cropWidth, 0, cropWidth, cropHeight)
+            this.segData[segment] = this.getCropColors(index * cropWidth, 0, cropWidth, cropHeight)
         }))
         this.singleSegmentDuration = Date.now() - start
     }
@@ -126,25 +145,29 @@ class Capture {
         let cropWidth = Math.floor(width / segments.length)
 
         await Promise.all(segments.map(async (segment, index) => {
-            this.segData[segment] = await this.getCropColors(index * cropWidth, height - cropHeight, cropWidth, cropHeight)
+            this.segData[segment] = this.getCropColors(index * cropWidth, height - cropHeight, cropWidth, cropHeight)
         }))
     }
-    async getCropColors(left, top, width, height) {
-        const { dominant } = await sharp(this.videoFrame).extract({ left, top, width, height }).stats();
-        const { r, g, b } = dominant
-        return this.rgbToHex(r, g, b)
-    }
-    async crop(left, top, width, height) {
-        await this.capture()
-        console.log('cropped')
-        let croppedImage = await sharp(this.screenPng).extract({ left, top, width, height })
-        const croppedImageBuffer = await croppedImage.toBuffer();
-        document.getElementById('cropped-image').src = `data:image/png;base64,${croppedImageBuffer.toString('base64')}`
-        return croppedImage
-
+    getCropColors(left, top, width, height) {
+        if (!this.ctx || width <= 0 || height <= 0) return "#000000";
+        const imgData = this.ctx.getImageData(left, top, width, height);
+        const data = imgData.data;
+        let rSum = 0, gSum = 0, bSum = 0;
+        const count = data.length / 4;
+        if (count === 0) return "#000000";
+        for (let i = 0; i < data.length; i += 4) {
+            rSum += data[i];
+            gSum += data[i + 1];
+            bSum += data[i + 2];
+        }
+        const r = Math.round(rSum / count);
+        const g = Math.round(gSum / count);
+        const b = Math.round(bSum / count);
+        return this.rgbToHex(r, g, b);
     }
     createColorBox() {
         let colorViewer = document.getElementById('color-viewer')
+        if (!colorViewer) return;
         colorViewer.innerHTML = ""
         for (let segment in this.segData) {
             let color = this.segData[segment]
@@ -153,19 +176,6 @@ class Capture {
             box.style.backgroundColor = color
             colorViewer.appendChild(box);
         }
-    }
-    capture() {
-        desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1920, height: 1080 } })
-            .then(sources => {
-                window.sources = sources
-                for (const source of sources) {
-                    this.screenshot = source.thumbnail.toDataURL()
-                    this.screenSource = source
-                    this.screenPng = source.thumbnail.toPNG()
-                    document.getElementById('screenshot-image').src = this.screenshot // The image to display the screenshot
-
-                }
-            })
     }
 
     componentToHex(c) {

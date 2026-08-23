@@ -110,10 +110,12 @@ import LightSync from "./components/LightSync.vue";
 import Strip from "./models/Strip";
 import state from "./state";
 
-//import ipcrender
-const ipcRenderer = require("electron").ipcRenderer;
-const shell = require("electron").shell;
-window.ipcRenderer = ipcRenderer;
+const isElectron = typeof window !== "undefined" && window.process && window.process.type;
+const ipcRenderer = isElectron ? window.require("electron").ipcRenderer : null;
+const shell = isElectron ? window.require("electron").shell : null;
+if (typeof window !== "undefined") {
+  window.ipcRenderer = ipcRenderer;
+}
 
 export default {
   name: "App",
@@ -192,7 +194,11 @@ export default {
   },
   methods: {
     openHelp() {
-      shell.openExternal("https://github.com/ib0b/RGB-PC");
+      if (shell) {
+        shell.openExternal("https://github.com/ib0b/RGB-PC");
+      } else {
+        window.open("https://github.com/ib0b/RGB-PC", "_blank");
+      }
     },
     async connect(device) {
       if (this.connected) return;
@@ -201,7 +207,9 @@ export default {
       this.lastConnectedId = device.deviceId;
       localStorage.setItem("lastConnectedId", device.deviceId);
       localStorage.setItem("lastConnectedName", device.deviceName);
-      ipcRenderer.send("deviceSelected", device.deviceId);
+      if (ipcRenderer) {
+        ipcRenderer.send("deviceSelected", device.deviceId);
+      }
     },
     async scan() {
       this.scanning = true;
@@ -256,9 +264,11 @@ export default {
     }
   },
   async mounted() {
-    ipcRenderer.on("deviceList", (event, devices) => {
-      this.devices = devices;
-    });
+    if (ipcRenderer) {
+      ipcRenderer.on("deviceList", (event, devices) => {
+        this.devices = devices;
+      });
+    }
 
     // Check if we can pre-populate with last connected if it exists in local storage
     const lastDeviceName = localStorage.getItem("lastConnectedName");
